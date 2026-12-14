@@ -23,7 +23,6 @@ export default function AnnualClosingPage() {
     const [manualBurnRate, setManualBurnRate] = useState<number | undefined>(undefined);
     const [capexRate, setCapexRate] = useState(10); // Default 10%
     const [reinvestmentRate, setReinvestmentRate] = useState(50); // Default 50% (Balanced)
-    const [partnerCount, setPartnerCount] = useState(2); // Default 2 partners
 
     // --- Calculations ---
 
@@ -193,8 +192,6 @@ export default function AnnualClosingPage() {
                             // The Card says "Para la Empresa (Reinversión)", implying the growth fund.
                             // I'll stick to 'distribution.toCompany' which is the explicit reinvestment from net.
 
-                            partnerCount={partnerCount}
-                            onPartnerCountChange={setPartnerCount}
                             onRecord={handleRecord}
                         />
 

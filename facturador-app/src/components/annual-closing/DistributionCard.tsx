@@ -1,5 +1,5 @@
 
-import { Users } from 'lucide-react';
+import { splitAmongPartners } from '@/lib/utility-calc';
 
 const currencyFormatter = new Intl.NumberFormat('es-PE', {
     style: 'currency',
@@ -14,8 +14,6 @@ interface DistributionCardProps {
     year: number;
     totalToPartners: number;
     totalToCompany: number;
-    partnerCount: number;
-    onPartnerCountChange: (val: number) => void;
     onRecord: () => void;
 }
 
@@ -23,40 +21,29 @@ export function DistributionCard({
     year,
     totalToPartners,
     totalToCompany,
-    partnerCount,
-    onPartnerCountChange,
     onRecord
 }: DistributionCardProps) {
 
-    const perPartner = partnerCount > 0 ? totalToPartners / partnerCount : 0;
+    const partners = splitAmongPartners(totalToPartners);
 
     return (
         <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
             <h3 className="text-lg font-semibold text-gray-900 mb-6">Resultado Final</h3>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 gap-6 mb-8">
                 {/* Partner Side */}
                 <div className="bg-green-50 rounded-2xl p-6 border border-green-100 text-center">
                     <p className="text-green-800 font-medium text-sm uppercase tracking-wide mb-2">A Repartir (Socios)</p>
                     <p className="text-3xl font-bold text-green-700 mb-4">{formatMoney(totalToPartners)}</p>
 
-                    <div className="flex items-center justify-center gap-2 mb-2">
-                        <Users className="h-4 w-4 text-green-600" />
-                        <input
-                            type="number"
-                            min="1"
-                            max="10"
-                            className="w-12 text-center text-sm font-semibold text-green-800 bg-white border border-green-200 rounded"
-                            value={partnerCount}
-                            onChange={(e) => onPartnerCountChange(Number(e.target.value))}
-                        />
-                        <span className="text-sm text-green-700">Socios</span>
-                    </div>
-
-                    <div className="border-t border-green-200 pt-3 mt-3">
-                        <p className="text-xs text-green-600 mb-1">Cada uno recibe:</p>
-                        <p className="text-xl font-bold text-green-800">{formatMoney(perPartner)}</p>
-                    </div>
+                    <dl className="border-t border-green-200 pt-3 space-y-2 text-sm">
+                        {partners.map((partner) => (
+                            <div key={partner.name} className="flex flex-wrap justify-between gap-x-2">
+                                <dt className="text-green-700">{partner.name} ({partner.percent}%)</dt>
+                                <dd className="font-bold text-green-800">{formatMoney(partner.amount)}</dd>
+                            </div>
+                        ))}
+                    </dl>
                 </div>
 
                 {/* Company Side */}

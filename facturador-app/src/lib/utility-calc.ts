@@ -208,6 +208,21 @@ export function distribute(
     };
 }
 
+// Participación de cada socio; la misma que usa la liquidación en Proyección.
+export const PARTNER_SHARES = [
+    { name: 'Marcelo', percent: 51 },
+    { name: 'Mauricio', percent: 30 },
+    { name: 'Edson', percent: 19 },
+];
+
+/** Reparte el monto según la participación. El primer socio absorbe el céntimo del redondeo para que la suma cuadre. */
+export function splitAmongPartners(amount: number) {
+    const totalCents = Math.round(amount * 100);
+    const cents = PARTNER_SHARES.map(({ percent }) => Math.round((totalCents * percent) / 100));
+    cents[0] += totalCents - cents.reduce((sum, value) => sum + value, 0);
+    return PARTNER_SHARES.map((partner, i) => ({ ...partner, amount: cents[i] / 100 }));
+}
+
 export function calculateMonthlyBurnRate(expenses: ExpenseRecord[], monthsToLookBack = 6): number {
     if (expenses.length === 0) return 0;
 
