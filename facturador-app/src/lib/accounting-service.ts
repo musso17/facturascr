@@ -92,6 +92,31 @@ export function summarizeInvoices(list: InvoiceRecord[]) {
   );
 }
 
+/**
+ * Costo real de un egreso para la utilidad: sin el IGV, que se recupera como
+ * crédito fiscal. Los gastos sin crédito (igvAmount = 0) cuentan completos.
+ * El mínimo es la base porque algunos registros guardan el total ya neto de
+ * retención o detracción, y ese descuento igual es costo de la empresa.
+ */
+export function expenseCost(expense: {
+  baseAmount: number;
+  igvAmount: number;
+  totalAmount: number;
+}) {
+  return Math.max(expense.baseAmount, expense.totalAmount - expense.igvAmount);
+}
+
+/** Utilidad devengada: ventas sin IGV + otros ingresos de gestión − costo real de los egresos */
+export function calcAccruedProfit(
+  invoices: { amount: number }[],
+  expenses: { baseAmount: number; igvAmount: number; totalAmount: number }[],
+  otherIncomes = 0,
+) {
+  const sales = invoices.reduce((sum, invoice) => sum + invoice.amount, 0);
+  const costs = expenses.reduce((sum, expense) => sum + expenseCost(expense), 0);
+  return round(sales + otherIncomes - costs);
+}
+
 function withComputedStatus(
   invoice: InvoiceRecord,
   persistedStatus?: InvoiceStatus | null,

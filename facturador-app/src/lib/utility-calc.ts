@@ -1,16 +1,19 @@
 
+import { calcAccruedProfit } from './accounting-service';
 import { InvoiceRecord, ExpenseRecord } from './accounting-types';
 
 export type CalculationResult = {
     totalInvoiced: number;
     totalCollected: number;
     totalExpenses: number; // Only paid expenses
-    operationalCashFlow: number;
+    igvPayable: number; // IGV ventas − IGV compras: dinero de SUNAT
+    operationalCashFlow: number; // Ya sin el IGV
     taxProvision: number;
     runwayProvision: number;
     capexProvision: number;
     trainingCredit: number; // Beneficio MYPE
     netDistributable: number;
+    shortfall: number; // Lo que falta para cubrir todas las reservas
 };
 
 export type DistributionResult = {
@@ -19,7 +22,9 @@ export type DistributionResult = {
 };
 
 /**
- * Calculates the operational cash flow based on *actual* money in (collected) and *actual* money out (paid expenses).
+ * Calculates the operational cash flow based on *actual* money in (collected) and *actual* money out (paid expenses),
+ * minus the IGV owed to SUNAT.
+ * El IGV se descuenta completo, pagado o no: los pagos a SUNAT y las detracciones no se registran como egresos.
  */
 export function calculateOperationalCashFlow(
     invoices: InvoiceRecord[],
@@ -28,6 +33,7 @@ export function calculateOperationalCashFlow(
     totalInvoiced: number;
     totalCollected: number;
     totalExpenses: number;
+    igvPayable: number;
     operationalCashFlow: number;
 } {
     // 1. Total Facturado (just for reference, not used in cash flow)
@@ -41,13 +47,19 @@ export function calculateOperationalCashFlow(
     // 3. Total Egresos Ejecutados (Real Money Out)
     const totalExpenses = expenses.reduce((sum, exp) => sum + (exp.paidAmount || 0), 0);
 
-    // 4. Operational Cash Flow
-    const operationalCashFlow = totalCollected - totalExpenses;
+    // 4. IGV neto del período (se debe al emitir la factura, aunque no se haya cobrado)
+    const igvSales = invoices.reduce((sum, inv) => sum + (inv.total - inv.amount), 0);
+    const igvPurchases = expenses.reduce((sum, exp) => sum + exp.igvAmount, 0);
+    const igvPayable = Math.max(0, igvSales - igvPurchases);
+
+    // 5. Operational Cash Flow
+    const operationalCashFlow = totalCollected - totalExpenses - igvPayable;
 
     return {
         totalInvoiced,
         totalCollected,
         totalExpenses,
+        igvPayable,
         operationalCashFlow,
     };
 }
@@ -110,7 +122,7 @@ export function calculateSmartDistribution(
         annualPayroll?: number; // Planilla anual (para calcular límite del 3%)
     }
 ): CalculationResult {
-    const { totalInvoiced, totalCollected, totalExpenses, operationalCashFlow } = calculateOperationalCashFlow(invoices, expenses);
+    const { totalInvoiced, totalCollected, totalExpenses, igvPayable, operationalCashFlow } = calculateOperationalCashFlow(invoices, expenses);
 
     // Filter Logic
 
@@ -122,9 +134,8 @@ export function calculateSmartDistribution(
     // Let's use: Taxable Base ~ (Total Invoiced - Total Expenses (accrued)). 
     // But we only have 'TotalCollected' and 'TotalExpenses(Paid)' easily here? 
     // Actually we have full records. 
-    // Let's use (Total Invoiced - Total Expenses (Total Amount)) for Tax Base.
-    const totalAccruedExpenses = expenses.reduce((sum, e) => sum + e.totalAmount, 0);
-    const estimatedTaxableIncome = Math.max(0, totalInvoiced - totalAccruedExpenses);
+    // Base: utilidad devengada sin IGV (el IGV no es renta gravable).
+    const estimatedTaxableIncome = Math.max(0, calcAccruedProfit(invoices, expenses));
     
     // Cálculo de crédito por capacitación (Límite MYPE: 3% de planilla)
     const trainingExpense = params.trainingExpense || 0;
@@ -168,17 +179,20 @@ export function calculateSmartDistribution(
     // The prompt implies we want to know "Safe to withdraw". If negative, it's 0.
     const deductions = taxProvision + runwayProvision + capexProvision;
     const netDistributable = Math.max(0, operationalCashFlow - deductions);
+    const shortfall = Math.max(0, deductions - operationalCashFlow);
 
     return {
         totalInvoiced,
         totalCollected,
         totalExpenses,
+        igvPayable,
         operationalCashFlow,
         taxProvision,
         runwayProvision,
         capexProvision,
         trainingCredit,
-        netDistributable
+        netDistributable,
+        shortfall
     };
 }
 

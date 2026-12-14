@@ -31,7 +31,7 @@ import { useInvoices } from '@/hooks/use-invoices';
 import { useExpenses } from '@/hooks/use-expenses';
 import { useManagementIncomes } from '@/hooks/use-management-incomes';
 import {
-  asLocalDate, summarizeInvoices,
+  asLocalDate, calcAccruedProfit, expenseCost, summarizeInvoices,
   filterByMonth, shortenName
 } from '@/lib/accounting-service';
 import type { InvoiceRecord } from '@/lib/accounting-types';
@@ -168,13 +168,13 @@ export default function DashboardPage() {
     },
     {
       label: 'Utilidad devengada',
-      value: totals.facturado + scopeOtherIncomes - expenseSummary.total,
+      value: calcAccruedProfit(filteredInvoices, filteredExpenses, scopeOtherIncomes),
       hint:
         scopeOtherIncomes > 0
           ? `Incluye ${formatCurrencyNoDecimals(scopeOtherIncomes)} de otros ingresos`
-          : 'Facturado − gastos (no es caja)',
+          : 'Ventas − gastos, sin IGV (no es caja)',
       accent: 'bg-purple-50 text-purple-600',
-      tooltip: 'Base devengada: facturado más otros ingresos de gestión, menos gastos',
+      tooltip: 'Base devengada, sin IGV: ventas más otros ingresos de gestión, menos gastos. Antes de impuesto a la renta',
       delta: hasMonthlySelection ? percentChange(currentStats?.net ?? 0, previousStats?.net ?? 0) : null,
     },
     {
@@ -397,7 +397,7 @@ export default function DashboardPage() {
                   </ResponsiveContainer>
                 </div>
               </ChartCard>
-              <ChartCard title="Utilidad neta" subtitle="Evolución por mes">
+              <ChartCard title="Utilidad neta" subtitle="Evolución por mes, sin IGV">
                 <div className="h-56">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ left: -20 }}>
@@ -691,20 +691,23 @@ function averageNet(stats: MonthlyPoint[]) {
 }
 
 function buildMonthlyStats(
-  invoices: { total: number; paid: number; issueDate: string }[],
-  expenses: { totalAmount: number; paidAmount: number; issueDate: string }[],
+  invoices: { amount: number; total: number; paid: number; issueDate: string }[],
+  expenses: { baseAmount: number; igvAmount: number; totalAmount: number; paidAmount: number; issueDate: string }[],
 ): MonthlyPoint[] {
-  const map = new Map<string, { incomeBilled: number; incomePaid: number; expenseBilled: number; expensePaid: number }>();
+  const empty = { incomeBilled: 0, incomePaid: 0, expenseBilled: 0, expensePaid: 0, net: 0 };
+  const map = new Map<string, typeof empty>();
   invoices.forEach((invoice) => {
     const key = formatMonthKey(invoice.issueDate);
-    const stored = map.get(key) ?? { incomeBilled: 0, incomePaid: 0, expenseBilled: 0, expensePaid: 0 };
+    const stored = map.get(key) ?? { ...empty };
+    stored.net += invoice.amount;
     stored.incomeBilled += invoice.total;
     stored.incomePaid += invoice.paid;
     map.set(key, stored);
   });
   expenses.forEach((expense) => {
     const key = formatMonthKey(expense.issueDate);
-    const stored = map.get(key) ?? { incomeBilled: 0, incomePaid: 0, expenseBilled: 0, expensePaid: 0 };
+    const stored = map.get(key) ?? { ...empty };
+    stored.net -= expenseCost(expense);
     stored.expenseBilled += expense.totalAmount;
     stored.expensePaid += expense.paidAmount;
     map.set(key, stored);
@@ -713,7 +716,6 @@ function buildMonthlyStats(
   return Array.from(map.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([key, value]) => {
-      const net = value.incomeBilled - value.expenseBilled;
       const monthlyCashflow = value.incomePaid - value.expensePaid;
       cumulativeCashflow += monthlyCashflow;
       return {
@@ -724,7 +726,7 @@ function buildMonthlyStats(
         incomePaid: value.incomePaid,
         expenseBilled: value.expenseBilled,
         expensePaid: value.expensePaid,
-        net,
+        net: value.net,
         cashflow: cumulativeCashflow,
       };
     });

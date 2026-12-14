@@ -11,6 +11,7 @@ function formatMoney(amount: number) {
 }
 
 interface DistributionCardProps {
+    year: number;
     totalToPartners: number;
     totalToCompany: number;
     partnerCount: number;
@@ -19,6 +20,7 @@ interface DistributionCardProps {
 }
 
 export function DistributionCard({
+    year,
     totalToPartners,
     totalToCompany,
     partnerCount,
@@ -61,7 +63,7 @@ export function DistributionCard({
                 <div className="bg-blue-50 rounded-2xl p-6 border border-blue-100 text-center flex flex-col justify-center">
                     <p className="text-blue-800 font-medium text-sm uppercase tracking-wide mb-2">Para la Empresa (Reinversión)</p>
                     <p className="text-3xl font-bold text-blue-700">{formatMoney(totalToCompany)}</p>
-                    <p className="text-xs text-blue-600 mt-2">Acumulado para crecimiento en 2026</p>
+                    <p className="text-xs text-blue-600 mt-2">Acumulado para crecimiento en {year + 1}</p>
                 </div>
             </div>
 
@@ -72,7 +74,7 @@ export function DistributionCard({
                 Registrar Retiro de Utilidades
             </button>
             <p className="mt-2 text-center text-xs text-gray-400">
-                Esto generará un registro negativo en la caja para iniciar el 2026 limpio.
+                Esto generará un registro negativo en la caja para iniciar el {year + 1} limpio.
             </p>
         </div>
     );

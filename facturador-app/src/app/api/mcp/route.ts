@@ -39,7 +39,8 @@ function buildServer() {
     {
       title: 'Resumen financiero del año',
       description:
-        'Resumen financiero del año en curso: facturado, cobrado, gastos, utilidad devengada, ' +
+        'Resumen financiero del año en curso: facturado, cobrado y gastos (con IGV), ' +
+        'utilidad devengada (sin IGV, antes de impuesto a la renta), ' +
         'caja real (ya descuenta IGV por pagar y el pago a cuenta de renta del 1%), IGV ventas/compras ' +
         'y el listado de facturas actualmente vencidas.',
       inputSchema: {},

@@ -17,6 +17,7 @@ interface WaterfallCardProps {
     totalInvoiced: number;
     totalCollected: number;
     totalExpenses: number;
+    igvPayable: number;
     operationalCashFlow: number;
 }
 
@@ -24,6 +25,7 @@ export function WaterfallCard({
     totalInvoiced,
     totalCollected,
     totalExpenses,
+    igvPayable,
     operationalCashFlow,
 }: WaterfallCardProps) {
     return (
@@ -47,11 +49,19 @@ export function WaterfallCard({
                     <span className="text-red-500">{formatMoney(totalExpenses)}</span>
                 </div>
 
+                <div
+                    className="flex justify-between font-medium text-gray-700"
+                    title="IGV de ventas menos IGV de compras. Se descuenta completo porque los pagos a SUNAT y las detracciones no se registran como egresos."
+                >
+                    <span>(-) IGV del año (SUNAT)</span>
+                    <span className="text-red-500">{formatMoney(igvPayable)}</span>
+                </div>
+
                 <div className="my-2 h-px bg-gray-200" />
 
                 <div className="flex justify-between text-base font-bold text-gray-900">
-                    <span>(=) Flujo de Caja</span>
-                    <span>{formatMoney(operationalCashFlow)}</span>
+                    <span>(=) Flujo de Caja sin IGV</span>
+                    <span className={operationalCashFlow < 0 ? 'text-red-600' : undefined}>{formatMoney(operationalCashFlow)}</span>
                 </div>
             </div>
         </div>

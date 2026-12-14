@@ -5,7 +5,7 @@ import { Download, Loader2, FileText } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { InvoiceRecord, ExpenseRecord } from '@/lib/accounting-types';
-import { asLocalDate } from '@/lib/accounting-service';
+import { asLocalDate, calcAccruedProfit, expenseCost } from '@/lib/accounting-service';
 
 interface FinancialReportButtonProps {
     invoices: InvoiceRecord[];
@@ -68,10 +68,11 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
 
             const totalFacturado = currentMonthInvoices.reduce((sum, inv) => sum + inv.total, 0);
             const totalCobrado = currentMonthInvoices.reduce((sum, inv) => sum + inv.paid, 0);
-            const totalGastos = currentMonthExpenses.reduce((sum, e) => sum + e.totalAmount, 0);
 
-            const netIncome = totalFacturado - totalGastos; // Utilidad Operativa (Facturado - Gastos)
-            const netMargin = totalFacturado > 0 ? (netIncome / totalFacturado) * 100 : 0;
+            // Utilidad y margen sin IGV: el impuesto cobrado no es ingreso
+            const totalVentas = currentMonthInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+            const netIncome = calcAccruedProfit(currentMonthInvoices, currentMonthExpenses);
+            const netMargin = totalVentas > 0 ? (netIncome / totalVentas) * 100 : 0;
 
             // Fixed Costs: 'personal', 'servicios', 'administrativos', 'marketing'
             const fixedCategories = ['personal', 'servicios', 'administrativos', 'marketing'];
@@ -90,7 +91,7 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
                 head: [['Indicador', 'Valor', 'Estado']],
                 body: [
                     ['Facturación vs Cobrado', `${formatCurrency(totalFacturado)} / ${formatCurrency(totalCobrado)}`, totalCobrado < totalFacturado * 0.8 ? 'Alerta: Cobranza lenta' : 'Saludable'],
-                    ['Margen Neto Real', `${netMargin.toFixed(1)}%`, netMargin < 15 ? 'RIESGO DE SOSTENIBILIDAD' : 'Saludable (>15%)'],
+                    ['Margen Neto Real (sin IGV)', `${netMargin.toFixed(1)}%`, netMargin < 15 ? 'RIESGO DE SOSTENIBILIDAD' : 'Saludable (>15%)'],
                     ['Burn Rate (Gasto Fijo)', formatCurrency(burnRate), 'Costo de "abrir la persiana"'],
                     ['Runway (Meses de vida)', `${runway} meses`, Number(runway) < 3 ? 'CRÍTICO (<3 meses)' : 'Estable'],
                 ],
@@ -140,19 +141,20 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
 
             // --- C. Rentabilidad Variable ---
             finalY += 15;
-            doc.text('C. Rentabilidad Variable (Aprox)', 14, finalY);
+            doc.text('C. Rentabilidad Variable (Aprox, sin IGV)', 14, finalY);
 
             // Variable Expenses: 'materiales', 'equipos', 'otros'
             const variableCategories = ['materiales', 'equipos', 'otros'];
             const variableExpenses = currentMonthExpenses.filter(e => variableCategories.includes(e.category));
-            const totalVariableExpense = variableExpenses.reduce((sum, e) => sum + e.totalAmount, 0);
-            const variableProfit = incomeVariable - totalVariableExpense;
+            const variableSales = variableInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+            const totalVariableExpense = variableExpenses.reduce((sum, e) => sum + expenseCost(e), 0);
+            const variableProfit = variableSales - totalVariableExpense;
 
             autoTable(doc, {
                 startY: finalY + 5,
                 head: [['Concepto', 'Monto']],
                 body: [
-                    ['Ingresos Variables', formatCurrency(incomeVariable)],
+                    ['Ingresos Variables', formatCurrency(variableSales)],
                     ['Costos Directos Variables', `(${formatCurrency(totalVariableExpense)})`],
                     ['Margen Variable', formatCurrency(variableProfit)],
                 ],
@@ -236,7 +238,7 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
                     inv.client,
                     inv.status,
                     formatCurrency(inv.amount),
-                    formatCurrency(inv.vat),
+                    formatCurrency(inv.total - inv.amount),
                     formatCurrency(inv.total),
                 ]),
                 theme: 'striped',
@@ -304,19 +306,25 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
 
             const curIncome = currentYearInvoices.reduce((sum, inv) => sum + inv.total, 0);
             const curExpense = currentYearExpenses.reduce((sum, e) => sum + e.totalAmount, 0);
-            const prevIncome = prevYearInvoices.reduce((sum, inv) => sum + inv.total, 0);
-            const prevExpense = prevYearExpenses.reduce((sum, e) => sum + e.totalAmount, 0);
 
-            const incomeGrowth = prevIncome > 0 ? ((curIncome - prevIncome) / prevIncome) * 100 : 0;
-            const expenseGrowth = prevExpense > 0 ? ((curExpense - prevExpense) / prevExpense) * 100 : 0;
+            // Estado de resultados sin IGV: el impuesto cobrado no es ingreso
+            const curSales = currentYearInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+            const curCosts = currentYearExpenses.reduce((sum, e) => sum + expenseCost(e), 0);
+            const curProfit = calcAccruedProfit(currentYearInvoices, currentYearExpenses);
+            const prevSales = prevYearInvoices.reduce((sum, inv) => sum + inv.amount, 0);
+            const prevCosts = prevYearExpenses.reduce((sum, e) => sum + expenseCost(e), 0);
+            const prevProfit = calcAccruedProfit(prevYearInvoices, prevYearExpenses);
+
+            const salesGrowth = prevSales > 0 ? ((curSales - prevSales) / prevSales) * 100 : 0;
+            const costsGrowth = prevCosts > 0 ? ((curCosts - prevCosts) / prevCosts) * 100 : 0;
 
             autoTable(doc, {
                 startY: 45,
                 head: [['Concepto', `${prevYear}`, `${currentYear}`, 'Crecimiento']],
                 body: [
-                    ['Ingresos Totales', formatCurrency(prevIncome), formatCurrency(curIncome), `${incomeGrowth.toFixed(1)}%`],
-                    ['Gastos Totales', formatCurrency(prevExpense), formatCurrency(curExpense), `${expenseGrowth.toFixed(1)}%`],
-                    ['Utilidad Neta', formatCurrency(prevIncome - prevExpense), formatCurrency(curIncome - curExpense), '-'],
+                    ['Ingresos (sin IGV)', formatCurrency(prevSales), formatCurrency(curSales), `${salesGrowth.toFixed(1)}%`],
+                    ['Gastos (sin IGV)', formatCurrency(prevCosts), formatCurrency(curCosts), `${costsGrowth.toFixed(1)}%`],
+                    ['Utilidad antes de renta', formatCurrency(prevProfit), formatCurrency(curProfit), '-'],
                 ],
                 theme: 'grid',
                 headStyles: { fillColor: [41, 128, 185] },
@@ -406,7 +414,7 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
             }
 
             // Rule 2: Margin/Efficiency
-            const netMargin = curIncome > 0 ? ((curIncome - curExpense) / curIncome) * 100 : 0;
+            const netMargin = curSales > 0 ? (curProfit / curSales) * 100 : 0;
             if (netMargin < 15) {
                 actions.push(`2. REVISAR PRECIOS: Tu margen neto (${netMargin.toFixed(1)}%) es bajo (<15%). Estás cobrando poco o tus costos operativos (passthrough) están comiendo la utilidad.`);
             } else {
@@ -514,7 +522,7 @@ export function FinancialReportButton({ invoices, expenses }: FinancialReportBut
                     inv.client,
                     inv.status,
                     formatCurrency(inv.amount),
-                    formatCurrency(inv.vat),
+                    formatCurrency(inv.total - inv.amount),
                     formatCurrency(inv.total),
                 ]),
                 theme: 'striped',

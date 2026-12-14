@@ -5,7 +5,7 @@ import { useInvoices } from '@/hooks/use-invoices';
 import { useExpenses } from '@/hooks/use-expenses';
 import { useManagementIncomes } from '@/hooks/use-management-incomes';
 import { usePartners } from '@/hooks/use-partners';
-import { asLocalDate, filterByMonth, shortenName } from '@/lib/accounting-service';
+import { asLocalDate, expenseCost, filterByMonth, shortenName } from '@/lib/accounting-service';
 import type {
   ExpenseCategory,
   ExpenseRecord,
@@ -77,7 +77,7 @@ export default function ReportesPage() {
 
   const unassignedExpenses = useMemo(() => {
     const scoped = filterByMonth(expenses, marginPeriod);
-    return scoped.filter((e) => !e.clientId && !e.clientName).reduce((s, e) => s + e.totalAmount, 0);
+    return scoped.filter((e) => !e.clientId && !e.clientName).reduce((s, e) => s + expenseCost(e), 0);
   }, [expenses, marginPeriod]);
 
   return (
@@ -104,7 +104,7 @@ export default function ReportesPage() {
                 Margen por cliente
               </h2>
               <p className="text-sm text-slate-500">
-                Ingresos facturados − egresos atribuidos. Asigna cliente a tus egresos para afinar este reporte.
+                Ventas − egresos atribuidos, sin IGV. Asigna cliente a tus egresos para afinar este reporte.
               </p>
             </div>
             <select
@@ -126,8 +126,8 @@ export default function ReportesPage() {
               <thead className="bg-slate-50 border-y border-slate-200">
                 <tr>
                   <th className="px-6 py-4 text-left text-xs font-bold text-slate-700 uppercase tracking-wider">Cliente</th>
-                  <th className="px-6 py-4 text-right text-xs font-bold text-slate-700 uppercase tracking-wider">Facturado</th>
-                  <th className="px-6 py-4 text-right text-xs font-bold text-slate-700 uppercase tracking-wider">Egresos atribuidos</th>
+                  <th className="px-6 py-4 text-right text-xs font-bold text-slate-700 uppercase tracking-wider">Ventas sin IGV</th>
+                  <th className="px-6 py-4 text-right text-xs font-bold text-slate-700 uppercase tracking-wider">Egresos sin IGV</th>
                   <th className="px-6 py-4 text-right text-xs font-bold text-slate-700 uppercase tracking-wider">Margen</th>
                   <th className="px-6 py-4 text-right text-xs font-bold text-slate-700 uppercase tracking-wider">% Margen</th>
                 </tr>
@@ -168,6 +168,7 @@ export default function ReportesPage() {
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
           <div className="p-6">
             <h2 className="text-lg font-semibold text-slate-900">Resumen mensual</h2>
+            <p className="text-sm text-slate-500">Montos sin IGV, antes de impuesto a la renta.</p>
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
@@ -271,13 +272,13 @@ function buildMonthlyOverview(
   invoices.forEach((invoice) => {
     const key = formatMonthKey(invoice.issueDate);
     const entry = map.get(key) ?? { income: 0, expense: 0 };
-    entry.income += invoice.total;
+    entry.income += invoice.amount;
     map.set(key, entry);
   });
   expenses.forEach((expense) => {
     const key = formatMonthKey(expense.issueDate);
     const entry = map.get(key) ?? { income: 0, expense: 0 };
-    entry.expense += expense.totalAmount;
+    entry.expense += expenseCost(expense);
     map.set(key, entry);
   });
   return Array.from(map.entries())
@@ -309,7 +310,7 @@ function buildClientMargins(
   invoices.forEach((invoice) => {
     const { key, name } = resolveInvoiceKey(invoice);
     const entry = map.get(key) ?? { key, name, income: 0, expense: 0 };
-    entry.income += invoice.total;
+    entry.income += invoice.amount;
     map.set(key, entry);
   });
 
@@ -321,7 +322,7 @@ function buildClientMargins(
     const key = partner?.id ?? expense.clientName ?? 'sin-cliente';
     const name = partner?.name ?? expense.clientName ?? 'Sin cliente';
     const entry = map.get(key) ?? { key, name, income: 0, expense: 0 };
-    entry.expense += expense.totalAmount;
+    entry.expense += expenseCost(expense);
     map.set(key, entry);
   });
 

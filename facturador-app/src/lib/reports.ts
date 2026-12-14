@@ -5,7 +5,7 @@
  *
  * Nunca escribe datos — solo lee de Supabase con la anon key del servidor.
  */
-import { mapInvoiceRow, summarizeInvoices } from './accounting-service';
+import { calcAccruedProfit, mapInvoiceRow, summarizeInvoices } from './accounting-service';
 import { calcDetraction } from './detraction';
 import { getCollectionBreakdown } from './collection';
 import { serverSupabase } from './api-auth';
@@ -48,6 +48,15 @@ export async function getResumen() {
   const igvPorPagar = Math.max(0, igvVentas - igvCompras);
   // Los otros ingresos de gestión no entran al IGV ni al pago a cuenta de renta
   const pagoCuentaRenta = yearInvoices.reduce((s, inv) => s + inv.amount, 0) * 0.01;
+  const utilidadDevengada = calcAccruedProfit(
+    yearInvoices,
+    yearExpenses.map((e) => ({
+      baseAmount: e.base_amount || 0,
+      igvAmount: e.igv_amount || 0,
+      totalAmount: e.total_amount || 0,
+    })),
+    otrosIngresos,
+  );
   const cajaReal = totals.pagado + otrosIngresos - gastosPagados - igvPorPagar - pagoCuentaRenta;
 
   const vencidas = yearInvoices
@@ -76,7 +85,8 @@ export async function getResumen() {
       registros: yearExpenses.length,
     },
     otrosIngresosGestion: otrosIngresos,
-    utilidadDevengada: totals.facturado + otrosIngresos - gastos,
+    // Sin IGV, por eso no cuadra con ingresos.facturado − egresos.total (que sí lo incluyen)
+    utilidadDevengada,
     cajaReal,
     impuestos: {
       igvVentas,

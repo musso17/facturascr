@@ -17,6 +17,7 @@ export default function AnnualClosingPage() {
     const { expenses, isLoading: loadingExpenses } = useExpenses();
 
     // --- State Configuration ---
+    const [year, setYear] = useState(() => new Date().getFullYear());
     const [taxRate, setTaxRate] = useState(10); // Default 10% (MYPE)
     const [monthsOfRunway, setMonthsOfRunway] = useState(2); // Default 2 months
     const [manualBurnRate, setManualBurnRate] = useState<number | undefined>(undefined);
@@ -35,20 +36,38 @@ export default function AnnualClosingPage() {
     // Use manual or calculated for the logic
     const effectiveBurnRate = manualBurnRate !== undefined ? manualBurnRate : calculatedBurnRate;
 
-    // 2. Main Waterfall
+    const yearOptions = useMemo(() => {
+        const years = new Set(invoices.map((inv) => Number(inv.issueDate.slice(0, 4))));
+        years.add(new Date().getFullYear());
+        return Array.from(years).sort((a, b) => b - a);
+    }, [invoices]);
+
+    const yearInvoices = useMemo(
+        () => invoices.filter((inv) => inv.issueDate.startsWith(String(year))),
+        [invoices, year],
+    );
+    const yearExpenses = useMemo(
+        () => expenses.filter((exp) => exp.issueDate.startsWith(String(year))),
+        [expenses, year],
+    );
+
+    // 2. Main Waterfall (solo el año elegido; el costo mensual sí usa los últimos 6 meses)
     const result = useMemo(() => {
-        return calculateSmartDistribution(invoices, expenses, {
+        return calculateSmartDistribution(yearInvoices, yearExpenses, {
             taxRatePercent: taxRate,
             monthsOfRunway,
             capexPercent: capexRate,
             manualMonthlyBurnRate: effectiveBurnRate,
         });
-    }, [invoices, expenses, taxRate, monthsOfRunway, capexRate, effectiveBurnRate]);
+    }, [yearInvoices, yearExpenses, taxRate, monthsOfRunway, capexRate, effectiveBurnRate]);
 
     // 3. Final Distribution
     const distribution = useMemo(() => {
         return distribute(result.netDistributable, reinvestmentRate);
     }, [result.netDistributable, reinvestmentRate]);
+
+    // Lo que se queda en la empresa: nunca más que la caja disponible
+    const retainedInCompany = Math.max(0, result.operationalCashFlow) - distribution.toPartners;
 
 
     // --- Handlers ---
@@ -89,12 +108,24 @@ export default function AnnualClosingPage() {
                             <p className="text-xs font-semibold uppercase tracking-[0.5em] text-gray-400">
                                 Utilidad Inteligente
                             </p>
-                            <h1 className="mt-1 text-3xl font-semibold leading-tight text-gray-900">
-                                Cierre Anual 2025
-                            </h1>
+                            <div className="mt-1 flex flex-wrap items-center gap-3">
+                                <h1 className="text-3xl font-semibold leading-tight text-gray-900">
+                                    Cierre Anual {year}
+                                </h1>
+                                <select
+                                    aria-label="Año del cierre"
+                                    value={year}
+                                    onChange={(e) => setYear(Number(e.target.value))}
+                                    className="no-print rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700"
+                                >
+                                    {yearOptions.map((option) => (
+                                        <option key={option} value={option}>{option}</option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
                         <div className="text-right hidden sm:block">
-                            <p className="text-sm text-gray-500">Saldo en Caja (Est.)</p>
+                            <p className="text-sm text-gray-500">Caja {year} sin IGV (Est.)</p>
                             <p className="text-2xl font-bold text-gray-900">
                                 {new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(result.operationalCashFlow)}
                             </p>
@@ -111,6 +142,7 @@ export default function AnnualClosingPage() {
                             totalInvoiced={result.totalInvoiced}
                             totalCollected={result.totalCollected}
                             totalExpenses={result.totalExpenses}
+                            igvPayable={result.igvPayable}
                             operationalCashFlow={result.operationalCashFlow}
                         />
 
@@ -144,8 +176,9 @@ export default function AnnualClosingPage() {
                     {/* Right Column: Results */}
                     <div className="space-y-6 lg:sticky lg:top-8 h-fit">
                         <DistributionCard
+                            year={year}
                             totalToPartners={distribution.toPartners}
-                            totalToCompany={distribution.toCompany + result.capexProvision + result.runwayProvision + result.taxProvision}
+                            totalToCompany={retainedInCompany}
                             // Note: "To Company" logic in the prompt implies "Reinvestment" + Deductions? 
                             // Or just the "Reinvestment Fund" part? 
                             // Prompt says: "0% (Arriesgado): Se reparten todo el sobrante." 
@@ -169,7 +202,7 @@ export default function AnnualClosingPage() {
                         <div className="rounded-xl bg-gray-100 p-4 text-xs text-gray-500 space-y-2">
                             <p className="font-semibold uppercase tracking-wider">Resumen de Retención</p>
                             <div className="flex justify-between">
-                                <span>Impuestos (Bloqueado)</span>
+                                <span>Impuesto a la Renta (Bloqueado)</span>
                                 <span>{new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(result.taxProvision)}</span>
                             </div>
                             <div className="flex justify-between">
@@ -180,9 +213,15 @@ export default function AnnualClosingPage() {
                                 <span>CAPEX (Bloqueado)</span>
                                 <span>{new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(result.capexProvision)}</span>
                             </div>
+                            {result.shortfall > 0 && (
+                                <div className="flex justify-between font-medium text-red-600">
+                                    <span>Falta para cubrir las reservas</span>
+                                    <span>{new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(-result.shortfall)}</span>
+                                </div>
+                            )}
                             <div className="flex justify-between font-medium text-gray-700 pt-2 border-t border-gray-200">
                                 <span>Total Retenido en Caja</span>
-                                <span>{new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(result.taxProvision + result.runwayProvision + result.capexProvision + distribution.toCompany)}</span>
+                                <span>{new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN' }).format(retainedInCompany)}</span>
                             </div>
                         </div>
                     </div>
