@@ -30,6 +30,8 @@ import {
 import { useInvoices } from '@/hooks/use-invoices';
 import { useExpenses } from '@/hooks/use-expenses';
 import { useManagementIncomes } from '@/hooks/use-management-incomes';
+import { useBankTransactions } from '@/hooks/use-bank-transactions';
+import { buildBankCash, pendingIgv, type BankCash } from '@/lib/bank-cash';
 import {
   asLocalDate, calcAccruedProfit, expenseCost, summarizeInvoices,
   filterByMonth, shortenName
@@ -53,6 +55,11 @@ export default function DashboardPage() {
   const { invoices, isLoading, syncError, refresh } = useInvoices();
   const { expenses } = useExpenses();
   const { incomes: otherIncomes } = useManagementIncomes();
+  const {
+    transactions: bankTransactions,
+    reconciledInvoiceIds,
+    reconciledExpenseIds,
+  } = useBankTransactions();
   const [selectedMonth, setSelectedMonth] = useState('todos');
   const [refreshState, setRefreshState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const monthOptions = useMemo(() => buildMonthOptions(invoices), [invoices]);
@@ -117,31 +124,43 @@ export default function DashboardPage() {
     localStorage.setItem('cashAlertThreshold', String(value));
   };
 
-  // IGV del scope: ventas (total − base) menos compras (igvAmount), nunca negativo
-  const scopeIgvPayable = useMemo(() => {
-    const igvSales = filteredInvoices.reduce((s, inv) => s + (inv.total - inv.amount), 0);
-    const igvPurchases = filteredExpenses.reduce((s, e) => s + e.igvAmount, 0);
-    return Math.max(0, igvSales - igvPurchases);
-  }, [filteredInvoices, filteredExpenses]);
-
-  // Pago a cuenta renta: 1% de la base facturada del scope (Régimen MYPE)
-  const scopeRentaPayment = useMemo(
-    () => filteredInvoices.reduce((s, inv) => s + inv.amount, 0) * 0.01,
-    [filteredInvoices],
-  );
-
-  // Otros ingresos (gestión): impactan utilidad y caja, nunca los cálculos fiscales
+  // Otros ingresos (gestión): impactan la utilidad, nunca los cálculos fiscales
   const scopeOtherIncomes = useMemo(
     () => filterByMonth(otherIncomes, selectedMonth).reduce((s, i) => s + i.amount, 0),
     [otherIncomes, selectedMonth],
   );
 
-  const cajaReal =
-    totals.pagado + scopeOtherIncomes - expenseSummary.paid - scopeIgvPayable - scopeRentaPayment;
+  // Caja en bancos: último saldo de cada extracto ± lo registrado después
+  const bankCash = useMemo(
+    () =>
+      buildBankCash(bankTransactions, invoices, expenses, reconciledInvoiceIds, reconciledExpenseIds),
+    [bankTransactions, invoices, expenses, reconciledInvoiceIds, reconciledExpenseIds],
+  );
+
+  // IGV Justo: el IGV se paga hasta 3 meses después; se guarda el último periodo pagado
+  const [lastIgvPaid, setLastIgvPaid] = useState(() => {
+    if (typeof window === 'undefined') return '2026-08';
+    return localStorage.getItem('lastIgvPaidPeriod') || '2026-08';
+  });
+  const handleLastIgvPaidChange = (value: string) => {
+    if (!/^\d{4}-\d{2}$/.test(value)) return;
+    setLastIgvPaid(value);
+    localStorage.setItem('lastIgvPaidPeriod', value);
+  };
+  const igvPending = useMemo(
+    () => pendingIgv(invoices, expenses, lastIgvPaid),
+    [invoices, expenses, lastIgvPaid],
+  );
+  const freeCash = bankCash.total - igvPending.total;
 
   const projection = useMemo(
-    () => buildThirtyDayProjection(invoices, expenses, otherIncomes),
-    [invoices, expenses, otherIncomes],
+    () =>
+      buildThirtyDayProjection(invoices, expenses, {
+        cashToday: bankCash.total,
+        // Con IGV Justo, el próximo IGV a pagar es el del periodo más antiguo pendiente
+        igvDue: igvPending.periods[0]?.igv ?? 0,
+      }),
+    [invoices, expenses, bankCash.total, igvPending],
   );
 
   const metricCards = [
@@ -178,15 +197,12 @@ export default function DashboardPage() {
       delta: hasMonthlySelection ? percentChange(currentStats?.net ?? 0, previousStats?.net ?? 0) : null,
     },
     {
-      label: 'Caja real',
-      value: cajaReal,
-      hint:
-        scopeOtherIncomes > 0
-          ? `Incluye ${formatCurrencyNoDecimals(scopeOtherIncomes)} de otros ingresos`
-          : 'Cobrado − pagado − IGV − renta 1%',
+      label: 'Caja en bancos',
+      value: bankCash.total,
+      hint: `Libre tras IGV pendiente: ${formatCurrencyNoDecimals(freeCash)}`,
       accent: 'bg-teal-50 text-teal-600',
       tooltip:
-        'Posición real de caja del período: cobros efectivos más otros ingresos, menos pagos efectivos, IGV por pagar y pago a cuenta de renta (1%)',
+        'Saldo de hoy en todas las cuentas: último saldo de cada extracto importado, más cobros y menos pagos registrados después. No depende del mes elegido.',
       delta: null,
     },
   ];
@@ -297,7 +313,7 @@ export default function DashboardPage() {
                     {(card.delta ?? 0) >= 0 ? '↗' : '↘'} {formatDelta(card.delta ?? 0)}
                   </span>
                 )}
-                {(card.label === 'Utilidad devengada' || card.label === 'Caja real') &&
+                {(card.label === 'Utilidad devengada' || card.label === 'Caja en bancos') &&
                   card.value < 0 && (
                     <span className="mt-3 inline-flex items-center rounded-md bg-red-50 px-2 py-0.5 text-xs font-medium text-red-600">
                       Posición negativa
@@ -306,6 +322,14 @@ export default function DashboardPage() {
               </article>
             ))}
           </section>
+
+          <BankCashPanel
+            cash={bankCash}
+            igvPending={igvPending}
+            freeCash={freeCash}
+            lastIgvPaid={lastIgvPaid}
+            onLastIgvPaidChange={handleLastIgvPaidChange}
+          />
 
           {/* ── P2: Proyección a 30 días ──────────────────────────────────────── */}
           <section
@@ -368,11 +392,11 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="mt-5 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-6">
-              <ProjectionItem label="Caja hoy (cobrado − pagado)" value={projection.cashToday} />
+              <ProjectionItem label="Caja hoy (bancos)" value={projection.cashToday} />
               <ProjectionItem label="Cobros por vencer (+)" value={projection.expectedIn} positive />
               <ProjectionItem label="Egresos comprometidos (−)" value={-projection.committedOut} />
               <ProjectionItem label="Nómina estimada día 15 (−)" value={-projection.estimatedPayroll} />
-              <ProjectionItem label="IGV mes anterior, vence ~12 (−)" value={-projection.igvDue} />
+              <ProjectionItem label="Próximo IGV pendiente (−)" value={-projection.igvDue} />
               <ProjectionItem label="Renta 1% mes anterior (−)" value={-projection.rentaDue} />
             </div>
           </section>
@@ -756,6 +780,129 @@ function formatMonthShortLabel(value: string) {
   return new Intl.DateTimeFormat('es-PE', { month: 'short' }).format(date);
 }
 
+const MONTH_NAMES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'];
+
+function periodLabel(period: string) {
+  const [year, month] = period.split('-');
+  return `${MONTH_NAMES[Number(month) - 1]} ${year}`;
+}
+
+function BankCashPanel({
+  cash,
+  igvPending,
+  freeCash,
+  lastIgvPaid,
+  onLastIgvPaidChange,
+}: {
+  cash: BankCash;
+  igvPending: { periods: { period: string; igv: number }[]; total: number };
+  freeCash: number;
+  lastIgvPaid: string;
+  onLastIgvPaidChange: (value: string) => void;
+}) {
+  if (cash.accounts.length === 0) {
+    return (
+      <section className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600 shadow-sm">
+        Importa un extracto bancario en{' '}
+        <Link href="/conciliacion" className="font-semibold text-blue-600 hover:underline">
+          Conciliación
+        </Link>{' '}
+        para ver la caja real de tus cuentas.
+      </section>
+    );
+  }
+  return (
+    <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm animate-fade-in">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="rounded-lg bg-teal-50 p-2.5 text-teal-600">
+            <Wallet className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Caja en bancos</h2>
+            <p className="text-sm text-gray-600">
+              Último saldo de cada extracto, más lo cobrado y menos lo pagado que registraste después.
+            </p>
+          </div>
+        </div>
+        <div className="text-right">
+          <p className="text-xs font-semibold uppercase tracking-widest text-gray-500">Libre tras IGV pendiente</p>
+          <p className={`text-3xl font-black ${freeCash < 0 ? 'text-red-700' : 'text-emerald-700'}`}>
+            {formatCurrencyNoDecimals(freeCash)}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-6 lg:grid-cols-2">
+        <dl className="space-y-1.5 text-sm">
+          {cash.accounts.map((account) => (
+            <div key={account.account} className="flex justify-between gap-4">
+              <dt className="text-gray-600">
+                {account.account}{' '}
+                <span className="text-xs text-gray-400">(extracto al {formatDate(account.asOf)})</span>
+              </dt>
+              <dd className="font-semibold text-gray-900">{formatCurrency(account.balance)}</dd>
+            </div>
+          ))}
+          <div className="flex justify-between gap-4">
+            <dt className="text-gray-600">Cobros registrados después (+)</dt>
+            <dd className="font-semibold text-emerald-700">{formatCurrency(cash.collectedAfter)}</dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-gray-600">Pagos registrados después (−)</dt>
+            <dd className="font-semibold text-red-600">{formatCurrency(-cash.paidAfter)}</dd>
+          </div>
+          <div className="flex justify-between gap-4 border-t border-gray-100 pt-1.5">
+            <dt className="font-semibold text-gray-900">Caja estimada hoy</dt>
+            <dd className="font-bold text-gray-900">{formatCurrency(cash.total)}</dd>
+          </div>
+          {cash.unconfirmedCount > 0 && (
+            <p className="pt-1 text-xs text-amber-700">
+              {cash.unconfirmedCount} egresos marcados como pagados después del extracto no tienen medio de pago (
+              {formatCurrency(cash.unconfirmedPaid)}). No se restan: pudieron pagarse antes. Indica el medio de
+              pago en Egresos si salieron del banco hace poco.
+            </p>
+          )}
+        </dl>
+
+        <div className="text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-semibold text-gray-900">IGV por pagar (IGV Justo)</p>
+            <label className="text-xs text-gray-500">
+              Último periodo pagado{' '}
+              <input
+                type="month"
+                value={lastIgvPaid}
+                onChange={(e) => onLastIgvPaidChange(e.target.value)}
+                className="rounded border border-gray-300 bg-white px-2 py-0.5 text-xs font-semibold"
+              />
+            </label>
+          </div>
+          <dl className="mt-2 space-y-1.5">
+            {igvPending.periods.length === 0 && <p className="text-gray-500">No hay IGV pendiente.</p>}
+            {igvPending.periods.map((p) => (
+              <div key={p.period} className="flex justify-between gap-4">
+                <dt className="capitalize text-gray-600">{periodLabel(p.period)}</dt>
+                <dd className="font-semibold text-gray-900">{formatCurrency(p.igv)}</dd>
+              </div>
+            ))}
+            {igvPending.periods.length > 0 && (
+              <div className="flex justify-between gap-4 border-t border-gray-100 pt-1.5">
+                <dt className="font-semibold text-gray-900">Total pendiente</dt>
+                <dd className="font-bold text-red-600">{formatCurrency(-igvPending.total)}</dd>
+              </div>
+            )}
+          </dl>
+          <p className="mt-2 text-xs text-gray-500">
+            IGV ventas − IGV compras de cada mes. Parte se paga con la cuenta de detracciones del Banco de la
+            Nación, así que lo libre en tus bancos puede ser mayor.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ProjectionItem({
   label,
   value,
@@ -797,7 +944,7 @@ type ProjectionExpense = {
 function buildThirtyDayProjection(
   invoices: InvoiceRecord[],
   expenses: ProjectionExpense[],
-  otherIncomes: { amount: number }[] = [],
+  cash: { cashToday: number; igvDue: number },
 ) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -805,11 +952,8 @@ function buildThirtyDayProjection(
   horizon.setDate(horizon.getDate() + 30);
   const horizonDate = horizon.toISOString().slice(0, 10);
 
-  // Caja acumulada real: cobrado + otros ingresos de gestión − pagado
-  const cashToday =
-    invoices.reduce((s, inv) => s + inv.paid, 0) +
-    otherIncomes.reduce((s, i) => s + i.amount, 0) -
-    expenses.reduce((s, e) => s + e.paidAmount, 0);
+  // Caja de hoy: saldo de los bancos (último extracto ± lo registrado después)
+  const { cashToday, igvDue } = cash;
 
   // Cobros esperados: facturas con saldo cuyo vencimiento cae dentro de la ventana (incluye vencidas)
   const expectedIn = invoices
@@ -840,13 +984,7 @@ function buildThirtyDayProjection(
     .reduce((s, e) => s + Math.max(e.totalAmount - e.paidAmount, 0), 0);
   const estimatedPayroll = Math.max(0, prevPayroll - pendingPayrollInWindow);
 
-  // IGV del mes anterior (vence ~día 12 según cronograma SUNAT)
   const prevInvoices = invoices.filter((inv) => inv.issueDate.startsWith(prevKey));
-  const prevIgvSales = prevInvoices.reduce((s, inv) => s + (inv.total - inv.amount), 0);
-  const prevIgvPurchases = expenses
-    .filter((e) => e.issueDate.startsWith(prevKey))
-    .reduce((s, e) => s + e.igvAmount, 0);
-  const igvDue = Math.max(0, prevIgvSales - prevIgvPurchases);
 
   // Pago a cuenta renta 1% sobre base facturada del mes anterior
   const rentaDue = prevInvoices.reduce((s, inv) => s + inv.amount, 0) * 0.01;
